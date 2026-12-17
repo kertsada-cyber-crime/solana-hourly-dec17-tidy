@@ -6,7 +6,7 @@
 
 Snapback: a Node 22 trading bot for the Free Solana Hourly Bars Sprint. It buys oversold hourly dips (Wilder RSI(14) ≤ 30) across SOL, WIF, WETH, JITOSOL, POPCAT, RAY and FARTCOIN, takes +1.2% quickly, cuts at −4.0%, or exits when RSI recovers to 58 (the snap-back is done), holds at most 5 positions, and stays mostly in cash while the market grinds down. A held dip position is deepened once (+10% of equity) when its RSI falls to 22. A small momentum leg buys the strongest names only when the equal-weight index is up over 4% in 12 hours. Fully deterministic — no clock, no network, no randomness.
 
-Dev window (136 hourly bars, kit grade-local): net PnL +$269.67 (+2.70%), 15 trades, win rate 13/14 round-trips, max drawdown 3.9% — vs buy-and-hold −$869.34 (−8.69%) on the same window. Every 72-bar sub-window of the dev data is also positive (worst +$7.10).
+Dev window (136 hourly bars, kit grade-local): net PnL +$276.60 (+2.77%), 34 trades, win rate 13/15 round-trips, max drawdown 3.9% — vs buy-and-hold −$869.34 (−8.69%) on the same window. Every 72-bar sub-window of the dev data is also positive (worst +$5.70).
 
 ## Run it
 
