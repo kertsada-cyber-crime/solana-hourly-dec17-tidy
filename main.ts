@@ -11,6 +11,10 @@
 //   stop: a dip that keeps dipping is a falling knife, but a tight stop
 //   gets shaken out by hourly noise), when RSI(14) recovers to >= 58
 //   (the snap-back is done), or after 30 bars without resolving.
+//   Scale-in: if a held dip position's RSI(14) falls to <= 22, add 10%
+//   of equity once (never past the 25% weight cap) — a deeper oversold
+//   print is a better entry, so the bot deepens instead of re-entering
+//   from scratch after a stop.
 //
 //   Momentum leg: when the equal-weight index is up more than 4% over 12
 //   bars, buy the two strongest symbols by 6-bar return whose RSI(14) is
@@ -50,6 +54,9 @@ const MOM_RSI_MIN = 45;
 const MOM_RSI_MAX = 70;
 const DIP_MAX_HOLD_BARS = 30;
 const MOM_MAX_HOLD_BARS = 16;
+const SCALE_IN_RSI_MAX = 22; // deepen a held dip position this oversold
+const SCALE_IN_NUM = 1n; // +10% of equity, once per position
+const SCALE_IN_DEN = 10n;
 const SLIPPAGE_CAP_BPS = 10_000;
 const PCT_DEN = 1000n;
 
@@ -65,6 +72,8 @@ const legOf = new Map<string, Leg>();
 const openedAt = new Map<string, number>();
 /** Leg of each buy sent last batch, awaiting its fill. */
 const awaitingFill = new Map<string, Leg>();
+/** Dip positions that already took their one scale-in buy. */
+const scaledIn = new Set<string>();
 
 /** Wilder RSI(14) from the closes so far; null until 15 closes exist. */
 function rsi14(symbol: string): number | null {
@@ -110,11 +119,16 @@ await runBars({
     // 1. Fold in the fills of the orders decided on the previous bar.
     for (const f of batch.fills) {
       if (f.side === 'buy' && f.status === 'filled') {
-        legOf.set(f.symbol, awaitingFill.get(f.symbol) ?? 'dip');
-        openedAt.set(f.symbol, batch.seq);
+        // A scale-in top-up fills for a symbol already held: it must not
+        // reset the position's leg or its opening bar.
+        if (!legOf.has(f.symbol)) {
+          legOf.set(f.symbol, awaitingFill.get(f.symbol) ?? 'dip');
+          openedAt.set(f.symbol, batch.seq);
+        }
       } else if (f.side === 'sell' && f.status === 'filled') {
         legOf.delete(f.symbol);
         openedAt.delete(f.symbol);
+        scaledIn.delete(f.symbol);
       }
       awaitingFill.delete(f.symbol);
     }
@@ -168,6 +182,27 @@ await runBars({
       if (amount > cashLeft) amount = cashLeft;
       return amount;
     };
+
+    // 3b. Scale-in: deepen a held dip position once when its RSI falls to
+    // <= 22 — never for a symbol exiting on this bar, never past the
+    // weight cap, and never with cash already committed to this reply.
+    const exiting = new Set(orders.filter((o) => o.side === 'sell').map((o) => o.symbol));
+    for (const [symbol] of state.positions) {
+      if ((legOf.get(symbol) ?? 'dip') !== 'dip') continue;
+      if (scaledIn.has(symbol) || exiting.has(symbol)) continue;
+      const r = rsi14(symbol);
+      if (r === null || r > SCALE_IN_RSI_MAX) continue;
+      const byShare = (SCALE_IN_NUM * state.equity) / SCALE_IN_DEN;
+      const room = state.weightRoom(symbol);
+      let amount = byShare < room ? byShare : room;
+      if (amount > cashLeft) amount = cashLeft;
+      if (amount <= 0n || amount < BigInt(fees.min_notional_quote_units)) continue;
+      if (orders.length >= caps.max_orders_per_bar) continue;
+      orders.push({ side: 'buy', symbol, notional_quote_units: amount, max_slippage_bps: SLIPPAGE_CAP_BPS } satisfies BuyInput);
+      awaitingFill.set(symbol, 'dip');
+      cashLeft -= amount;
+      scaledIn.add(symbol);
+    }
     const sendBuy = (symbol: string, leg: Leg, amount: bigint): void => {
       if (amount <= 0n || amount < BigInt(fees.min_notional_quote_units)) return;
       if (orders.length >= caps.max_orders_per_bar) return;
